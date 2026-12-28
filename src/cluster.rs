@@ -110,6 +110,53 @@ mod tests {
     }
 
     #[test]
+    fn a_cost_equal_to_the_threshold_founds_a_cluster() {
+        let mut forest = Forest::default();
+        // Pattern side costs 1, statement side 9: cost 10.
+        let stmts = ["S(Const(1))", "S(K(a,b,c,d,e,f,g,h,i))"].map(|t| tree(&mut forest, t));
+        assert_eq!(cluster(&mut forest, &stmts, 1, 10).of_stmt, [0, 1]);
+    }
+
+    #[test]
+    fn a_large_cluster_resists_generalization() {
+        // Pattern side costs 2, statement side 3: cost 5 for one member, 11 for four.
+        let (member, other) = ("S(Name(a),Const(1))", "S(Name(b),K(x,y))");
+        let ids = |texts: &[&str]| {
+            let mut forest = Forest::default();
+            let stmts: Vec<_> = texts.iter().map(|t| tree(&mut forest, t)).collect();
+            cluster(&mut forest, &stmts, 1, 10).of_stmt
+        };
+        assert_eq!(ids(&[member, other]), [0, 0]);
+        assert_eq!(
+            ids(&[member, member, member, member, other]),
+            [0, 0, 0, 0, 1]
+        );
+    }
+
+    #[test]
+    fn a_generalized_pattern_keeps_accepting_renames() {
+        let mut forest = Forest::default();
+        let stmts: Vec<_> = (0..12)
+            .map(|k| tree(&mut forest, &format!("S(Name(v{k}),X(p,q,r))")))
+            .collect();
+        assert_eq!(cluster(&mut forest, &stmts, 1, 10).of_stmt, [0; 12]);
+    }
+
+    #[test]
+    fn large_statements_join_a_generalized_pattern() {
+        let mut forest = Forest::default();
+        let stmts: Vec<_> = (0..3)
+            .map(|k| {
+                tree(
+                    &mut forest,
+                    &format!("S(Name(v{k}),X(a,b,c,d,e,f,g,h,i,j,k))"),
+                )
+            })
+            .collect();
+        assert_eq!(cluster(&mut forest, &stmts, 1, 10).of_stmt, [0, 0, 0]);
+    }
+
+    #[test]
     fn distant_statements_found_new_clusters() {
         let mut forest = Forest::default();
         let stmts = [

@@ -243,6 +243,74 @@ mod tests {
     }
 
     #[test]
+    fn window_starts_after_a_statement_that_differs_too_much() {
+        let text = format!(
+            "def first(items, limit):\n    setup(alpha, beta, gamma)\n{BODY}\n\n\
+             def second(items, limit):\n    setup(one, two, three)\n{BODY}"
+        );
+        assert_eq!(clone_lines(&text), [((3, 10), (15, 22), 0)]);
+    }
+
+    #[test]
+    fn three_copies_are_three_pairs() {
+        let text = format!(
+            "def one(items, limit):\n{BODY}\n\ndef two(items, limit, a, b, c):\n{BODY}\n\n\
+             def three(items, limit, d, e, f, g, h, i):\n{BODY}"
+        );
+        assert_eq!(
+            clone_lines(&text),
+            [
+                ((2, 9), (13, 20), 0),
+                ((2, 9), (24, 31), 0),
+                ((13, 20), (24, 31), 0)
+            ]
+        );
+    }
+
+    #[test]
+    fn earlier_fragment_is_the_first_side() {
+        let top_level = BODY.replace("\n    ", "\n");
+        let text = format!("{}\n\ndef later(items, limit):\n{BODY}", &top_level[4..]);
+        assert_eq!(clone_lines(&text), [((1, 8), (12, 19), 0)]);
+    }
+
+    fn candidates_of(text: &str, ids: &[u32]) -> Vec<(usize, usize, usize)> {
+        let (mut forest, mut sources) = (Forest::default(), Sources::default());
+        sources
+            .add_file(&mut forest, &LANGUAGES[0], "t.py".into(), text.to_owned())
+            .unwrap();
+        assert_eq!(sources.stmts.len(), ids.len());
+        let thresholds = Thresholds {
+            size_threshold: 2,
+            ..THRESHOLDS
+        };
+        candidates(ids, &sources, |range| range.len() as u32, &thresholds)
+    }
+
+    #[test]
+    fn candidate_is_the_longest_run_only() {
+        // Statements: body of f (0..3), body of g (3..6), then f and g themselves.
+        let text = "def f():\n    a\n    b\n    c\ndef g():\n    a\n    b\n    c\n";
+        assert_eq!(candidates_of(text, &[1, 2, 3, 1, 2, 3, 8, 9]), [(0, 3, 3)]);
+    }
+
+    #[test]
+    fn candidate_sides_do_not_overlap() {
+        assert_eq!(candidates_of("a\na\na\na\n", &[5, 5, 5, 5]), [(0, 2, 2)]);
+        assert_eq!(
+            candidates_of("z\na\na\na\na\n", &[9, 5, 5, 5, 5]),
+            [(1, 3, 2)]
+        );
+    }
+
+    #[test]
+    fn run_at_a_sequence_start_has_no_earlier_pair() {
+        // Body of f (0..3) ends with the cluster that precedes "a" inside f.
+        let text = "def f():\n    b\n    a\n    b\ndef g():\n    a\n    b\n";
+        assert_eq!(candidates_of(text, &[2, 1, 2, 1, 2, 8, 9]), [(1, 3, 2)]);
+    }
+
+    #[test]
     fn unrelated_code_is_no_clone() {
         let text = format!(
             "def first(items, limit):\n{BODY}\n\ndef other(path):\n    with open(path) as handle:\n        return [line.strip() for line in handle if line]\n"

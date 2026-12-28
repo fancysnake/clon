@@ -1,5 +1,7 @@
 [tools]
-rust = "1.100.1"
+rust = { version = "1.100.1", components = "llvm-tools-preview" }
+"cargo:cargo-llvm-cov" = "latest"
+"cargo:cargo-mutants" = "latest"
 
 [tasks.build]
 description = "Compile the binary"
@@ -16,6 +18,14 @@ run = ["cargo fmt --check", "cargo clippy --all-targets -- -D warnings"]
 [tasks.fullcheck]
 description = "Gate before a commit"
 depends = ["lint", "test"]
+
+[tasks.coverage]
+description = "Line coverage of the tests; extra arguments go to cargo llvm-cov"
+run = "cargo llvm-cov"
+
+[tasks.mutants]
+description = "Mutation tests: which code changes do the tests not notice; takes minutes"
+run = "cargo mutants"
 
 [tasks.parity]
 description = "Compare clone pairs with the original Clone Digger; needs Docker and network. Extra arguments go to clon"

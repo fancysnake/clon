@@ -180,6 +180,16 @@ mod tests {
     }
 
     #[test]
+    fn extension_selects_the_language() {
+        assert_eq!(
+            for_path(Path::new("a/b.py")).map(|spec| spec.name),
+            Some("python")
+        );
+        assert!(for_path(Path::new("a/b.txt")).is_none());
+        assert!(for_path(Path::new("py")).is_none());
+    }
+
+    #[test]
     fn imports_are_no_statements() {
         let (_, sources) = parse("import os\nfrom a import b\nx = 1\n");
         let lines: Vec<_> = sources.stmts.iter().map(|s| s.lines).collect();
