@@ -1,0 +1,22 @@
+[tools]
+rust = "1.100.1"
+
+[tasks.build]
+description = "Compile the binary"
+run = "cargo build"
+
+[tasks.test]
+description = "Run tests; extra arguments go to cargo test"
+run = "cargo test"
+
+[tasks.lint]
+description = "Check formatting and clippy warnings"
+run = ["cargo fmt --check", "cargo clippy --all-targets -- -D warnings"]
+
+[tasks.fullcheck]
+description = "Gate before a commit"
+depends = ["lint", "test"]
+
+[tasks.parity]
+description = "Compare clone pairs with the original Clone Digger; needs Docker and network. Extra arguments go to clon"
+run = "scripts/parity/run.sh"
