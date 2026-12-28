@@ -10,7 +10,7 @@ Clon implements the anti-unification algorithm for clone detection described in:
 Peter E. Bulychev & Marius Minea
 Spring Young Researchers Colloquium on Software Engineering (2008)
 
-This approach detects semantic duplicates by identifying code fragments where one can be obtained from another by replacing subtrees in the Abstract Syntax Tree.
+This approach detects structural duplicates by identifying code fragments where one can be obtained from another by replacing subtrees in the Abstract Syntax Tree.
 
 ## Install
 
