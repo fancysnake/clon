@@ -49,27 +49,32 @@ fn main() -> ExitCode {
         walk.add(path);
     }
     let mut failed = false;
-    let mut fail = |path: &std::path::Path, error: String| {
-        eprintln!("clon: {}: {error}", path.display());
+    let mut fail = |message: String| {
+        eprintln!("clon: {message}");
         failed = true;
     };
+    let mut found = Vec::new();
     for entry in walk.build() {
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
-                fail(&args.paths[0], error.to_string());
+                fail(error.to_string());
                 continue;
             }
         };
         let path = entry.into_path();
-        let Some(spec) = lang::for_path(&path).filter(|_| path.is_file()) else {
-            continue;
-        };
+        if let Some(spec) = lang::for_path(&path).filter(|_| path.is_file()) {
+            found.push((path, spec));
+        }
+    }
+    // File numbers order the report, so they must follow the path, not the walk.
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    for (path, spec) in found {
         let parsed = std::fs::read_to_string(&path)
             .map_err(|e| e.to_string())
             .and_then(|text| sources.add_file(&mut forest, spec, path.clone(), text));
         if let Err(error) = parsed {
-            fail(&path, error);
+            fail(format!("{}: {error}", path.display()));
         }
     }
 
@@ -82,6 +87,7 @@ fn main() -> ExitCode {
     }
 
     let mut pairs = detect::detect(&mut forest, &sources, &args.thresholds);
+    pairs.sort_by_key(|pair| (sources.lines(&pair.a), sources.lines(&pair.b)));
     if let Sort::Size = args.sort {
         pairs.sort_by_key(|pair| std::cmp::Reverse(pair.size));
     }
@@ -94,12 +100,12 @@ fn main() -> ExitCode {
     if let Some(path) = &args.cpd_output
         && let Err(error) = std::fs::write(path, report::cpd(&forest, &sources, &pairs))
     {
-        fail(path, error.to_string());
+        fail(format!("{}: {error}", path.display()));
     }
     if let Some(path) = &args.html
-        && let Err(error) = std::fs::write(path, report::html(&mut forest, &sources, &pairs))
+        && let Err(error) = std::fs::write(path, report::html(&forest, &sources, &pairs))
     {
-        fail(path, error.to_string());
+        fail(format!("{}: {error}", path.display()));
     }
     ExitCode::from(failed as u8)
 }

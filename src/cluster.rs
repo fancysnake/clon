@@ -10,43 +10,97 @@ pub struct Clusters {
     pub size: Vec<u32>,
 }
 
+/// A cluster's pattern, grown as statements join it.
+struct Pattern {
+    tree: NodeId,
+    /// Statements joined so far.
+    members: u32,
+    /// Leaves of `tree` that are no placeholder.
+    leaves: u32,
+}
+
+impl Pattern {
+    fn founded_by(forest: &Forest, stmt: NodeId) -> Self {
+        Self {
+            tree: stmt,
+            members: 1,
+            leaves: forest[stmt].size,
+        }
+    }
+
+    /// `pattern_cost` is what unifying `stmt` into the pattern costs on the pattern side;
+    /// when it is zero the pattern already covers `stmt`.
+    fn absorb(&mut self, forest: &mut Forest, stmt: NodeId, pattern_cost: u32) {
+        if pattern_cost > 0 {
+            self.tree = Unifier::pattern(forest, self.tree, stmt);
+            self.leaves = leaves(forest, self.tree);
+        }
+        self.members += 1;
+    }
+}
+
+/// The cheapest pattern found for a statement.
+struct Match {
+    cost: u32,
+    /// Cost on the pattern side alone.
+    pattern_cost: u32,
+    cluster: usize,
+}
+
+/// The cheapest of the `candidates` patterns whose cost is below `limit`. `cost` turns a
+/// measured unification into the number to compare. The cost is at least the distance, so
+/// the best cost so far bounds the search.
+fn closest(
+    forest: &Forest,
+    patterns: &[Pattern],
+    candidates: &[usize],
+    stmt: NodeId,
+    limit: u32,
+    cost: impl Fn(&Pattern, &Unifier) -> u32,
+) -> Option<Match> {
+    let mut best: Option<Match> = None;
+    for &cluster in candidates {
+        let bound = best.as_ref().map_or(limit, |b| b.cost);
+        let pattern = &patterns[cluster];
+        if pattern.leaves.abs_diff(forest[stmt].size) >= bound {
+            continue;
+        }
+        let mut unifier = Unifier::within(bound);
+        unifier.measure(forest, pattern.tree, stmt);
+        let cost = cost(pattern, &unifier);
+        if cost < bound {
+            best = Some(Match {
+                cost,
+                pattern_cost: unifier.cost.0,
+                cluster,
+            });
+        }
+    }
+    best
+}
+
 /// Two passes. Pass 1 grows patterns: a statement joins the cluster with the lowest
 /// `n * cost(pattern side) + cost(statement side)` if that is below `threshold`, else
 /// it founds a cluster. Pass 2 assigns each statement to the nearest final pattern,
 /// because patterns moved while pass 1 ran. Only statements with the same d-cap compare.
 pub fn cluster(forest: &mut Forest, stmts: &[NodeId], depth: u32, threshold: u32) -> Clusters {
-    // (pattern, statements joined, leaves of the pattern that are no placeholder)
-    let mut patterns: Vec<(NodeId, u32, u32)> = Vec::new();
+    let mut patterns: Vec<Pattern> = Vec::new();
     let mut buckets: HashMap<u64, Vec<usize>> = HashMap::new();
     for &stmt in stmts {
         let bucket = buckets.entry(forest.cap_hash(stmt, depth)).or_default();
-        // (cost, pattern-side cost, cluster) of the cheapest cluster below the threshold.
-        // The cost is at least the distance, so the best cost so far bounds the search.
-        let mut best: Option<(u32, u32, usize)> = None;
-        for &c in bucket.iter() {
-            let bound = best.map_or(threshold, |b| b.0);
-            let (pattern, n, leaves) = patterns[c];
-            if leaves.abs_diff(forest[stmt].size) >= bound {
-                continue;
-            }
-            let mut unifier = Unifier::within(bound);
-            unifier.unify(forest, pattern, stmt, false);
-            let cost = n * unifier.cost.0 + unifier.cost.1;
-            if cost < bound {
-                best = Some((cost, unifier.cost.0, c));
-            }
-        }
-        match best {
-            Some((_, pattern_cost, c)) => {
-                if pattern_cost > 0 {
-                    patterns[c].0 = Unifier::new().unify(forest, patterns[c].0, stmt, true);
-                    patterns[c].2 = leaves(forest, patterns[c].0);
-                }
-                patterns[c].1 += 1;
-            }
+        let joined = closest(
+            forest,
+            &patterns,
+            bucket,
+            stmt,
+            threshold,
+            |pattern, unifier| pattern.members * unifier.cost.0 + unifier.cost.1,
+        );
+        match joined {
+            Some(m) => patterns[m.cluster].absorb(forest, stmt, m.pattern_cost),
             None => {
                 bucket.push(patterns.len());
-                patterns.push((stmt, 1, forest[stmt].size));
+                patterns.push(Pattern::founded_by(forest, stmt));
             }
         }
     }
@@ -56,22 +110,15 @@ pub fn cluster(forest: &mut Forest, stmts: &[NodeId], depth: u32, threshold: u32
         .iter()
         .map(|&stmt| {
             *nearest.entry(forest[stmt].hash).or_insert_with(|| {
-                let (mut best, mut best_distance) = (0, u32::MAX);
-                for &c in &buckets[&forest.cap_hash(stmt, depth)] {
-                    if patterns[c].2.abs_diff(forest[stmt].size) >= best_distance {
-                        continue;
-                    }
-                    let mut unifier = Unifier::within(best_distance);
-                    unifier.unify(forest, patterns[c].0, stmt, false);
-                    if unifier.distance() < best_distance {
-                        (best, best_distance) = (c as u32, unifier.distance());
-                    }
-                }
-                best
+                let bucket = &buckets[&forest.cap_hash(stmt, depth)];
+                let found = closest(forest, &patterns, bucket, stmt, u32::MAX, |_, unifier| {
+                    unifier.distance()
+                });
+                found.map_or(0, |m| m.cluster as u32)
             })
         })
         .collect();
-    let size = patterns.iter().map(|&(p, ..)| forest[p].size).collect();
+    let size = patterns.iter().map(|p| forest[p.tree].size).collect();
     Clusters { of_stmt, size }
 }
 

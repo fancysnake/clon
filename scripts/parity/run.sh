@@ -17,5 +17,11 @@ docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$work:/work" -w /wor
     /tmp/.local/bin/clonedigger --cpd-output -o original.xml corpus >original.log 2>&1'
 
 cargo build --release --quiet
-(cd "$work/corpus" && "$OLDPWD/target/release/clon" . "$@" >../clon.txt 2>../clon.log) || true
+# Status 1 means clon could not parse some files; it still reported the rest.
+status=0
+(cd "$work/corpus" && "$OLDPWD/target/release/clon" . "$@" >../clon.txt 2>../clon.log) || status=$?
+if [ "$status" -gt 1 ]; then
+    cat "$work/clon.log" >&2
+    exit "$status"
+fi
 python3 scripts/parity/compare.py "$work/original.xml" "$work/clon.txt" /work/corpus/

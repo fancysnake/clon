@@ -7,9 +7,9 @@ use crate::lang::Sources;
 use crate::tree::Forest;
 
 fn location(sources: &Sources, range: &Range<usize>) -> String {
-    let (first, last) = (&sources.stmts[range.start], &sources.stmts[range.end - 1]);
-    let path = sources.files[first.file as usize].0.display();
-    format!("{path}:{}-{}", first.lines.0, last.lines.1)
+    let lines = sources.lines(range);
+    let path = sources.files[lines.file as usize].0.display();
+    format!("{path}:{}-{}", lines.first, lines.last)
 }
 
 /// One line per pair: `a.py:1-8 b.py:11-18 distance=4 size=22`.
@@ -28,9 +28,9 @@ pub fn cpd(forest: &Forest, sources: &Sources, pairs: &[ClonePair]) -> String {
     let mut out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<pmd-cpd>\n".to_owned();
     for pair in pairs {
         let sides = [&pair.a, &pair.b].map(|range| {
-            let (first, last) = (&sources.stmts[range.start], &sources.stmts[range.end - 1]);
-            let path = sources.files[first.file as usize].0.display().to_string();
-            (path, first.lines.0, last.lines.1 + 1 - first.lines.0)
+            let lines = sources.lines(range);
+            let path = sources.files[lines.file as usize].0.display().to_string();
+            (path, lines.first, lines.count())
         });
         let lines = sides[0].2.max(sides[1].2);
         writeln!(
@@ -40,12 +40,11 @@ pub fn cpd(forest: &Forest, sources: &Sources, pairs: &[ClonePair]) -> String {
         )
         .unwrap();
         for (path, line, _) in &sides {
-            let path = escape(path).replace('"', "&quot;");
+            let path = attribute(path);
             writeln!(out, "<file line=\"{line}\" path=\"{path}\"/>").unwrap();
         }
         // "]]>" would end the CDATA section; split it across two sections.
-        let code = whole_lines(forest, sources, &pair.a)
-            .0
+        let code = replace_invalid(whole_lines(forest, sources, &pair.a).0)
             .replace("]]>", "]]]]><![CDATA[>");
         writeln!(
             out,
@@ -93,13 +92,13 @@ mark { color: #000; }
 
 /// Both fragments of every pair side by side. Each differing subtree is marked;
 /// one colour and number per placeholder, so a renamed variable keeps its mark.
-pub fn html(forest: &mut Forest, sources: &Sources, pairs: &[ClonePair]) -> String {
+pub fn html(forest: &Forest, sources: &Sources, pairs: &[ClonePair]) -> String {
     let mut out = HEAD.to_owned();
     writeln!(out, "<h1>{} clone pairs</h1>", pairs.len()).unwrap();
     for pair in pairs {
         let mut unifier = Unifier::new();
         for (i, j) in pair.a.clone().zip(pair.b.clone()) {
-            unifier.unify(forest, sources.stmts[i].node, sources.stmts[j].node, false);
+            unifier.measure(forest, sources.stmts[i].node, sources.stmts[j].node);
         }
         let left = unifier
             .occurrences
@@ -150,6 +149,28 @@ fn fragment(
     )
 }
 
+/// XML 1.0 cannot hold most control characters, even as character references; U+FFFD
+/// takes their place.
+fn replace_invalid(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\t' | '\n' | '\r' | ' '..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' => c,
+            '\u{10000}'.. => c,
+            _ => '\u{FFFD}',
+        })
+        .collect()
+}
+
+/// Attribute values: a reader turns a raw tab or line break into a space, so they
+/// are written as character references.
+fn attribute(text: &str) -> String {
+    escape(&replace_invalid(text))
+        .replace('"', "&quot;")
+        .replace('\t', "&#9;")
+        .replace('\n', "&#10;")
+        .replace('\r', "&#13;")
+}
+
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -160,6 +181,31 @@ fn escape(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::lang::LANGUAGES;
+
+    #[test]
+    fn cpd_output_is_well_formed_xml() {
+        let (mut forest, mut sources) = (Forest::default(), Sources::default());
+        let source = "if a < limit:\n    use(a)  # \u{c}\nif b < limit:\n    use(b)\n";
+        sources
+            .add_file(
+                &mut forest,
+                &LANGUAGES[0],
+                "a\tb\u{c}.py".into(),
+                source.to_owned(),
+            )
+            .unwrap();
+        let top = sources.seq(sources.stmts.len() - 1);
+        let pair = ClonePair {
+            a: top.start..top.start + 1,
+            b: top.start + 1..top.end,
+            distance: 2,
+            size: 4,
+        };
+        let xml = cpd(&forest, &sources, &[pair]);
+        assert!(xml.contains("path=\"a&#9;b\u{FFFD}.py\""), "{xml}");
+        assert!(xml.contains("use(a)  # \u{FFFD}]]>"), "{xml}");
+        assert!(!xml.contains('\u{c}'));
+    }
 
     #[test]
     fn html_marks_the_differences_and_escapes_the_code() {
@@ -187,7 +233,7 @@ mod tests {
              <codefragment><![CDATA[if a < limit:\n    use(a)  # c]]></codefragment>\n\
              </duplication>\n</pmd-cpd>\n"
         );
-        let page = html(&mut forest, &sources, &[pair]);
+        let page = html(&forest, &sources, &[pair]);
         let mark = |name: &str| format!("<mark class=\"v1\" title=\"?1\">{name}</mark>");
         let side = |name: &str, tail: &str| {
             format!(

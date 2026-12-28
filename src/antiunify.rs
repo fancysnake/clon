@@ -3,10 +3,10 @@ use std::collections::hash_map::Entry;
 
 use crate::tree::{Forest, NodeId};
 
-/// Anti-unification state. One `Unifier` fed several tree pairs treats them as children
+/// Anti-unification state. One `Unifier` measuring several tree pairs treats them as children
 /// of one common root: a pair of subtrees seen in an earlier call reuses its placeholder.
 pub struct Unifier {
-    /// `unify` stops once the distance reaches this; the costs are then lower bounds.
+    /// `measure` stops once the distance reaches this; the costs are then lower bounds.
     limit: u32,
     placeholders: HashMap<(u64, u64), u32>,
     /// Leaf counts of the subtrees substituted on each side. A repeated pair counts once.
@@ -34,34 +34,53 @@ impl Unifier {
         self.cost.0 + self.cost.1
     }
 
-    /// Returns the pattern of `a` and `b` when `build` is set; `build` needs a `Unifier`
-    /// without limit. Without `build` the forest stays unchanged and the return value
-    /// has no meaning.
-    pub fn unify(&mut self, forest: &mut Forest, a: NodeId, b: NodeId, build: bool) -> NodeId {
+    /// Adds the cost of unifying `a` with `b` to this unifier and stops early once the
+    /// distance reaches the limit. The forest stays unchanged.
+    pub fn measure(&mut self, forest: &Forest, a: NodeId, b: NodeId) {
         // shortcut: 64-bit hash equality stands for structural equality, upgrade to
         // hash-consing if a collision is ever observed.
+        if forest[a].hash == forest[b].hash {
+            return;
+        }
+        let arity = forest[a].children.len();
+        if forest[a].label == forest[b].label && arity == forest[b].children.len() {
+            for i in 0..arity {
+                if self.distance() >= self.limit {
+                    return;
+                }
+                self.measure(forest, forest[a].children[i], forest[b].children[i]);
+            }
+            return;
+        }
+        self.substitute(forest, a, b);
+    }
+
+    /// The pattern of `a` and `b`: their common structure, with a numbered placeholder
+    /// for each pair of subtrees that differ.
+    pub fn pattern(forest: &mut Forest, a: NodeId, b: NodeId) -> NodeId {
+        Self::new().build(forest, a, b)
+    }
+
+    fn build(&mut self, forest: &mut Forest, a: NodeId, b: NodeId) -> NodeId {
         if forest[a].hash == forest[b].hash {
             return a;
         }
         let arity = forest[a].children.len();
         if forest[a].label == forest[b].label && arity == forest[b].children.len() {
-            let mut children = Vec::new();
-            for i in 0..arity {
-                if self.distance() >= self.limit {
-                    return a;
-                }
-                let (x, y) = (forest[a].children[i], forest[b].children[i]);
-                let child = self.unify(forest, x, y, build);
-                if build {
-                    children.push(child);
-                }
-            }
-            return if build {
-                forest.add(forest[a].label, children, (0, 0))
-            } else {
-                a
-            };
+            let children = (0..arity)
+                .map(|i| {
+                    let (x, y) = (forest[a].children[i], forest[b].children[i]);
+                    self.build(forest, x, y)
+                })
+                .collect();
+            return forest.add(forest[a].label, children, (0, 0));
         }
+        let k = self.substitute(forest, a, b);
+        forest.placeholder(k)
+    }
+
+    /// Records the substitution of `a` and `b`; returns its placeholder number.
+    fn substitute(&mut self, forest: &Forest, a: NodeId, b: NodeId) -> u32 {
         let next = self.placeholders.len() as u32 + 1;
         let k = match self.placeholders.entry((forest[a].hash, forest[b].hash)) {
             Entry::Occupied(entry) => *entry.get(),
@@ -72,7 +91,7 @@ impl Unifier {
             }
         };
         self.occurrences.push((a, b, k));
-        if build { forest.placeholder(k) } else { a }
+        k
     }
 }
 
@@ -94,7 +113,8 @@ mod tests {
         let mut forest = Forest::default();
         let (a, b) = (tree(&mut forest, left), tree(&mut forest, right));
         let mut unifier = Unifier::new();
-        let pattern = unifier.unify(&mut forest, a, b, true);
+        unifier.measure(&forest, a, b);
+        let pattern = Unifier::pattern(&mut forest, a, b);
         (forest.show(pattern), unifier.distance())
     }
 
@@ -143,7 +163,7 @@ mod tests {
         let (left, right) = (sequence(&mut forest, "i"), sequence(&mut forest, "j"));
         let mut unifier = Unifier::new();
         for (a, b) in left.into_iter().zip(right) {
-            unifier.unify(&mut forest, a, b, false);
+            unifier.measure(&forest, a, b);
         }
         assert_eq!(unifier.distance(), 2);
         assert_eq!(unifier.occurrences.len(), 3);
@@ -155,9 +175,9 @@ mod tests {
         let a = tree(&mut forest, "Add(Name(i),Name(j))");
         let b = tree(&mut forest, "Add(Name(n),Const(1))");
         let c = tree(&mut forest, "Add(Name(m),Mul(Const(2),Name(n)))");
-        let pattern = Unifier::new().unify(&mut forest, a, b, true);
+        let pattern = Unifier::pattern(&mut forest, a, b);
         let mut unifier = Unifier::new();
-        unifier.unify(&mut forest, pattern, c, false);
+        unifier.measure(&forest, pattern, c);
         assert_eq!(unifier.cost, (0, 3));
     }
 }

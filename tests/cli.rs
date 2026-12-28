@@ -86,6 +86,26 @@ fn unparsable_file_fails_the_run_but_not_the_report() {
 }
 
 #[test]
+fn pairs_follow_path_order_whatever_the_order_given() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("path_order");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("a.py"), BIG.replace("NAME", "one")).unwrap();
+    fs::write(dir.join("z.py"), BIG.replace("NAME", "two")).unwrap();
+    let (_, stdout, stderr) = clon(&dir, &["z.py", "a.py"]);
+    assert_eq!(locations(&stdout), ["a.py:1-9 z.py:1-9"], "{stderr}");
+}
+
+#[test]
+fn walk_error_names_its_own_path_only() {
+    let dir = fixture("walk_error");
+    let (code, stdout, stderr) = clon(&dir, &[".", "absent"]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("clon: absent: IO error"), "{stderr}");
+    assert_eq!(locations(&stdout), [SMALL_PAIR, BIG_PAIR]);
+}
+
+#[test]
 fn writes_the_report_files() {
     let dir = fixture("reports");
     let (code, _, stderr) = clon(

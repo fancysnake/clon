@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use crate::antiunify::Unifier;
 use crate::cluster::cluster;
-use crate::lang::Sources;
+use crate::lang::{Lines, Sources};
 use crate::tree::{Forest, NodeId};
 
 #[derive(clap::Args)]
@@ -10,7 +10,7 @@ pub struct Thresholds {
     /// Report a pair only if its anti-unification distance is below this
     #[arg(long, default_value_t = 5)]
     pub distance_threshold: u32,
-    /// Report a pair only if the names and constants its statement patterns share number at least this
+    /// Report a pair only if the leaves of its statement patterns number at least this; a placeholder counts one
     #[arg(long, default_value_t = 5)]
     pub size_threshold: u32,
     /// Report a pair only if its larger fragment spans at least this many lines
@@ -24,7 +24,8 @@ pub struct Thresholds {
     pub hashing_depth: u32,
 }
 
-/// Two statement ranges of `Sources::stmts` with equal length. `size` sums the pattern
+/// Two statement ranges of `Sources::stmts` with equal length; `a` lies before `b`
+/// by file and line. `size` sums the pattern
 /// sizes of the statements' clusters; both sides have the same clusters.
 #[derive(Debug, PartialEq)]
 pub struct ClonePair {
@@ -51,12 +52,18 @@ pub fn detect(forest: &mut Forest, sources: &Sources, thresholds: &Thresholds) -
     }
     let size = |range: &Range<usize>| sizes[range.end] - sizes[range.start];
 
-    let lines = |range: &Range<usize>| {
-        sources.stmts[range.end - 1].lines.1 + 1 - sources.stmts[range.start].lines.0
-    };
-
     let mut pairs = Vec::new();
-    for (p, q, len) in candidates(&clusters.of_stmt, sources, |r| size(&r), thresholds) {
+    for (p, q, len) in candidates(
+        &clusters.of_stmt,
+        sources,
+        |r| size(&r),
+        |a, b| {
+            let mut unifier = Unifier::within(thresholds.distance_threshold);
+            unifier.measure(forest, nodes[a], nodes[b]);
+            unifier.distance() >= thresholds.distance_threshold
+        },
+        thresholds,
+    ) {
         // Longest window from each start that stays below the distance threshold.
         // Distance only grows with the window, so a window that ends no later than
         // an earlier one lies inside it.
@@ -65,7 +72,7 @@ pub fn detect(forest: &mut Forest, sources: &Sources, thresholds: &Thresholds) -
             let mut unifier = Unifier::within(thresholds.distance_threshold);
             let (mut end, mut distance) = (start, 0);
             while end < len {
-                unifier.unify(forest, nodes[p + end], nodes[q + end], false);
+                unifier.measure(forest, nodes[p + end], nodes[q + end]);
                 if unifier.distance() >= thresholds.distance_threshold {
                     break;
                 }
@@ -75,8 +82,13 @@ pub fn detect(forest: &mut Forest, sources: &Sources, thresholds: &Thresholds) -
             let (a, b) = (p + start..p + end, q + start..q + end);
             if end > reach.max(start)
                 && size(&a) >= thresholds.size_threshold
-                && lines(&a).max(lines(&b)) >= thresholds.min_lines
+                && sources.lines(&a).count().max(sources.lines(&b).count()) >= thresholds.min_lines
             {
+                let (a, b) = if sources.lines(&b) < sources.lines(&a) {
+                    (b, a)
+                } else {
+                    (a, b)
+                };
                 pairs.push(ClonePair {
                     size: size(&a),
                     a,
@@ -99,18 +111,23 @@ fn candidates(
     ids: &[u32],
     sources: &Sources,
     size: impl Fn(Range<usize>) -> u32,
+    diverges: impl Fn(usize, usize) -> bool,
     thresholds: &Thresholds,
 ) -> Vec<(usize, usize, usize)> {
     let suffix = |i: usize| &ids[i..sources.seq(i).end];
     let mut order: Vec<usize> = (0..ids.len()).collect();
     order.sort_unstable_by(|&a, &b| suffix(a).cmp(suffix(b)));
-    let common = |a: usize, b: usize| {
-        suffix(a)
-            .iter()
-            .zip(suffix(b))
-            .take_while(|(x, y)| x == y)
-            .count()
-    };
+    // lcp[j]: shared prefix length of the suffixes at `order[j]` and `order[j + 1]`.
+    let lcp: Vec<usize> = order
+        .windows(2)
+        .map(|w| {
+            suffix(w[0])
+                .iter()
+                .zip(suffix(w[1]))
+                .take_while(|(x, y)| x == y)
+                .count()
+        })
+        .collect();
 
     let mut found = Vec::new();
     // shortcut: quadratic in the count of suffixes sharing a large-enough prefix,
@@ -118,16 +135,27 @@ fn candidates(
     for i in 0..order.len() {
         let mut len = usize::MAX;
         for j in i + 1..order.len() {
-            len = len.min(common(order[j - 1], order[j]));
+            len = len.min(lcp[j - 1]);
             if len == 0 || size(order[i]..order[i] + len) < thresholds.size_threshold {
                 break;
             }
             let (p, q) = (order[i].min(order[j]), order[i].max(order[j]));
             let (p_seq, q_seq) = (sources.seq(p), sources.seq(q));
-            if p > p_seq.start && q > q_seq.start && ids[p - 1] == ids[q - 1] {
-                continue; // the pair one statement earlier covers this one
+            // The pair one statement earlier covers this one. Not when its sides may not
+            // overlap, so it ends one statement short, and its first statement differs
+            // too much: no window of it reaches the statement this pair adds.
+            // shortcut: only the first statement is tested, so a pair whose window
+            // stops short for a later statement is still skipped; test the window
+            // itself if such clones are missed.
+            let cut_short = p_seq == q_seq && len >= q - p;
+            if p > p_seq.start
+                && q > q_seq.start
+                && ids[p - 1] == ids[q - 1]
+                && !(cut_short && diverges(p - 1, q - 1))
+            {
+                continue;
             }
-            let len = if p_seq == q_seq { len.min(q - p) } else { len };
+            let len = if cut_short { q - p } else { len };
             if size(p..p + len) >= thresholds.size_threshold {
                 found.push((p, q, len));
             }
@@ -138,13 +166,12 @@ fn candidates(
 
 /// Drops a pair when both its sides lie inside the sides of another pair, e.g. two
 /// function bodies when the two functions are already reported.
-fn drop_nested(mut pairs: Vec<ClonePair>, sources: &Sources) -> Vec<ClonePair> {
-    let lines = |range: &Range<usize>| {
-        let (first, last) = (&sources.stmts[range.start], &sources.stmts[range.end - 1]);
-        (first.file, first.lines.0, last.lines.1)
-    };
-    let spans: Vec<_> = pairs.iter().map(|p| (lines(&p.a), lines(&p.b))).collect();
-    let inside = |x: (u32, u32, u32), y: (u32, u32, u32)| x.0 == y.0 && x.1 >= y.1 && x.2 <= y.2;
+fn drop_nested(pairs: Vec<ClonePair>, sources: &Sources) -> Vec<ClonePair> {
+    let spans: Vec<_> = pairs
+        .iter()
+        .map(|p| (sources.lines(&p.a), sources.lines(&p.b)))
+        .collect();
+    let inside = |x: Lines, y: Lines| x.file == y.file && x.first >= y.first && x.last <= y.last;
     // shortcut: compares all pairs of results, upgrade to an interval index if reports
     // reach tens of thousands of pairs.
     let nested = |i: usize| {
@@ -154,16 +181,12 @@ fn drop_nested(mut pairs: Vec<ClonePair>, sources: &Sources) -> Vec<ClonePair> {
             covers && (spans[i] != spans[j] || j < i) && i != j
         })
     };
-    let keep: Vec<bool> = (0..pairs.len()).map(|i| !nested(i)).collect();
-    let mut keep = keep.into_iter();
-    pairs.retain(|_| keep.next().unwrap());
-    for pair in &mut pairs {
-        if lines(&pair.b) < lines(&pair.a) {
-            std::mem::swap(&mut pair.a, &mut pair.b);
-        }
-    }
-    pairs.sort_by_key(|p| (lines(&p.a), lines(&p.b)));
     pairs
+        .into_iter()
+        .enumerate()
+        .filter(|&(i, _)| !nested(i))
+        .map(|(_, pair)| pair)
+        .collect()
 }
 
 #[cfg(all(test, feature = "python"))]
@@ -187,10 +210,8 @@ mod tests {
             .add_file(&mut forest, &LANGUAGES[0], "t.py".into(), text.to_owned())
             .unwrap();
         let lines = |r: &Range<usize>| {
-            (
-                sources.stmts[r.start].lines.0,
-                sources.stmts[r.end - 1].lines.1,
-            )
+            let lines = sources.lines(r);
+            (lines.first, lines.last)
         };
         detect(&mut forest, &sources, &THRESHOLDS)
             .iter()
@@ -274,6 +295,18 @@ mod tests {
         assert_eq!(clone_lines(&text), [((1, 8), (12, 19), 0)]);
     }
 
+    #[test]
+    fn copy_that_follows_its_own_shifted_pair_is_found() {
+        // Lines 2-6 repeat as lines 7-11. Line 1 resembles line 6, so the pair one
+        // statement earlier exists, but its sides may not overlap and it ends one
+        // statement short.
+        let text: String = "abcdefbcdef"
+            .chars()
+            .map(|c| format!("setup({c}1, {c}2, {c}3)\n"))
+            .collect();
+        assert_eq!(clone_lines(&text), [((2, 6), (7, 11), 0)]);
+    }
+
     fn candidates_of(text: &str, ids: &[u32]) -> Vec<(usize, usize, usize)> {
         let (mut forest, mut sources) = (Forest::default(), Sources::default());
         sources
@@ -284,7 +317,13 @@ mod tests {
             size_threshold: 2,
             ..THRESHOLDS
         };
-        candidates(ids, &sources, |range| range.len() as u32, &thresholds)
+        candidates(
+            ids,
+            &sources,
+            |range| range.len() as u32,
+            |_, _| false,
+            &thresholds,
+        )
     }
 
     #[test]

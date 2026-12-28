@@ -45,6 +45,23 @@ pub struct Stmt {
     pub file: u32,
     /// First and last line, 1-based.
     pub lines: (u32, u32),
+    /// Index of the statement sequence that holds this statement.
+    seq: u32,
+}
+
+/// The file and line span of a fragment: a range of statements.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Lines {
+    pub file: u32,
+    /// First and last line, 1-based.
+    pub first: u32,
+    pub last: u32,
+}
+
+impl Lines {
+    pub fn count(&self) -> u32 {
+        self.last + 1 - self.first
+    }
 }
 
 /// Parsed input. `stmts` is flat; every statement sequence is one contiguous range of it.
@@ -52,14 +69,23 @@ pub struct Stmt {
 pub struct Sources {
     pub files: Vec<(PathBuf, String)>,
     pub stmts: Vec<Stmt>,
-    seq_of: Vec<u32>,
     seqs: Vec<Range<usize>>,
 }
 
 impl Sources {
     /// Range of the statement sequence that holds statement `i`.
     pub fn seq(&self, i: usize) -> Range<usize> {
-        self.seqs[self.seq_of[i] as usize].clone()
+        self.seqs[self.stmts[i].seq as usize].clone()
+    }
+
+    /// File and line span of the statements in `range`, which must not be empty.
+    pub fn lines(&self, range: &Range<usize>) -> Lines {
+        let (first, last) = (&self.stmts[range.start], &self.stmts[range.end - 1]);
+        Lines {
+            file: first.file,
+            first: first.lines.0,
+            last: last.lines.1,
+        }
     }
 
     pub fn add_file(
@@ -106,6 +132,7 @@ impl Converter<'_> {
     fn convert(&mut self, node: tree_sitter::Node) -> NodeId {
         let mut label = node.kind().to_owned();
         let mut children = Vec::new();
+        let is_block = self.spec.block_kinds.contains(&node.kind());
         let mut stmts = Vec::new();
         if !self.spec.atomic_kinds.contains(&node.kind()) {
             for i in 0..node.child_count() {
@@ -120,28 +147,29 @@ impl Converter<'_> {
                 }
                 let id = self.convert(child);
                 children.push(id);
-                if self.spec.skipped_kinds.contains(&child.kind()) {
-                    continue;
-                }
-                stmts.push(Stmt {
-                    node: id,
-                    file: self.file,
-                    lines: (
+                if is_block && !self.spec.skipped_kinds.contains(&child.kind()) {
+                    let rows = (
                         child.start_position().row as u32 + 1,
                         child.end_position().row as u32 + 1,
-                    ),
-                });
+                    );
+                    stmts.push((id, rows));
+                }
             }
         }
         let span = (node.start_byte() as u32, node.end_byte() as u32);
         if children.is_empty() {
             let text = self.forest.label(&self.text[node.byte_range()]);
             children.push(self.forest.add(text, Vec::new(), span));
-        } else if self.spec.block_kinds.contains(&node.kind()) {
+        } else if is_block {
             let start = self.sources.stmts.len();
-            let seq = self.sources.seqs.len() as u32;
-            self.sources.seq_of.extend(stmts.iter().map(|_| seq));
-            self.sources.stmts.extend(stmts);
+            let (file, seq) = (self.file, self.sources.seqs.len() as u32);
+            let members = stmts.into_iter().map(|(node, lines)| Stmt {
+                node,
+                file,
+                lines,
+                seq,
+            });
+            self.sources.stmts.extend(members);
             self.sources.seqs.push(start..self.sources.stmts.len());
         }
         let label = self.forest.label(&label);

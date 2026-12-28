@@ -36,7 +36,8 @@ src/models.py:407-416 src/models.py:490-499 distance=2 size=21
 
 Each side is `file:first line-last line`. `distance` counts the names and constants
 that differ between the two fragments; 0 means the fragments are identical apart from
-comments and layout. `size` counts the names and constants the fragments share.
+comments and layout. `size` counts the leaves of the pattern the fragments share, where each place they
+differ counts as one leaf.
 
 Clon exits with status 1 if it could not read or parse a file. It names each such
 file on standard error and still reports the clones in the rest.
