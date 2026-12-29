@@ -25,6 +25,9 @@ struct Args {
     /// Write a PMD CPD XML report to this file
     #[arg(long)]
     cpd_output: Option<PathBuf>,
+    /// Skip files and directories that match this gitignore-style pattern; repeatable
+    #[arg(long, value_name = "PATTERN")]
+    exclude: Vec<String>,
     /// Order of the report
     #[arg(long, value_enum, default_value_t = Sort::Location)]
     sort: Sort,
@@ -52,6 +55,21 @@ fn main() -> ExitCode {
     let mut fail = |message: String| {
         eprintln!("clon: {message}");
         failed = true;
+    };
+    // An override that starts with `!` excludes; with no other kind, the rest stays in.
+    let mut excludes = ignore::overrides::OverrideBuilder::new(".");
+    for pattern in &args.exclude {
+        if let Err(error) = excludes.add(&format!("!{pattern}")) {
+            eprintln!("clon: --exclude {pattern}: {error}");
+            return ExitCode::from(2);
+        }
+    }
+    match excludes.build() {
+        Ok(excludes) => walk.overrides(excludes),
+        Err(error) => {
+            eprintln!("clon: --exclude: {error}");
+            return ExitCode::from(2);
+        }
     };
     let mut found = Vec::new();
     for entry in walk.build() {

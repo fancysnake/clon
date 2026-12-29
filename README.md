@@ -39,6 +39,13 @@ that differ between the two fragments; 0 means the fragments are identical apart
 comments and layout. `size` counts the leaves of the pattern the fragments share, where each place they
 differ counts as one leaf.
 
+To leave files out, give `--exclude` a pattern in `.gitignore` syntax. Repeat the
+option for more patterns:
+
+```sh
+clon . --exclude tests --exclude migrations --exclude '*_pb2.py'
+```
+
 Clon exits with status 1 if it could not read or parse a file. It names each such
 file on standard error and still reports the clones in the rest.
 
@@ -54,14 +61,17 @@ file on standard error and still reports the clones in the rest.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `--distance-threshold` | 5 | Report a pair only if its distance is below this |
+| `--distance-threshold` | 9 | Report a pair only if its distance is below this |
 | `--min-lines` | 5 | Report a pair only if its larger fragment spans at least this many lines |
-| `--size-threshold` | 5 | Report a pair only if its size is at least this |
+| `--size-threshold` | 20 | Report a pair only if its size is at least this |
 | `--clustering-threshold` | 10 | Highest cost at which a statement joins an existing cluster |
 | `--hashing-depth` | 3 | Statements are compared only if their trees agree down to this depth |
 
-Raise `--size-threshold` or `--min-lines` for a shorter report. Lower
-`--hashing-depth` to find more clones at the cost of speed.
+A name or constant that differs adds about 2 to the distance, so the default
+reports fragments that differ in up to four places. Below size 20 most pairs are a
+few similar lines that are not worth merging. Raise `--size-threshold` for a
+shorter report; lower it, together with `--distance-threshold`, to see small clones
+too.
 
 ## Languages
 
@@ -83,7 +93,8 @@ mise run parity      # compare results with the original Clone Digger
 ```
 
 `parity` runs the original Clone Digger in Docker on part of the Python 2.7 standard
-library and prints how many clone pairs the two tools share. It needs Docker, network
+library and prints how many clone pairs the two tools share. It runs clon with the
+original's thresholds, distance 5 and size 5. It needs Docker, network
 access and `python3`.
 
 ## License

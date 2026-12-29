@@ -8,10 +8,10 @@ use crate::tree::{Forest, NodeId};
 #[derive(clap::Args)]
 pub struct Thresholds {
     /// Report a pair only if its anti-unification distance is below this
-    #[arg(long, default_value_t = 5)]
+    #[arg(long, default_value_t = 9)]
     pub distance_threshold: u32,
     /// Report a pair only if the leaves of its statement patterns number at least this; a placeholder counts one
-    #[arg(long, default_value_t = 5)]
+    #[arg(long, default_value_t = 20)]
     pub size_threshold: u32,
     /// Report a pair only if its larger fragment spans at least this many lines
     #[arg(long, default_value_t = 5)]

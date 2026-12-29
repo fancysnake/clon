@@ -2,10 +2,10 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-const SMALL: &str = "def small_NAME(queue):
-    head = queue.pop()
-    head.visit()
-    queue.append(head.next)
+const SMALL: &str = "def small_NAME(queue, seen):
+    head = queue.pop(seen.first)
+    head.visit(queue.depth, seen.count)
+    queue.append(head.next, seen.count)
     return head
 ";
 
@@ -103,6 +103,27 @@ fn walk_error_names_its_own_path_only() {
     assert_eq!(code, Some(1));
     assert!(stderr.contains("clon: absent: IO error"), "{stderr}");
     assert_eq!(locations(&stdout), [SMALL_PAIR, BIG_PAIR]);
+}
+
+#[test]
+fn exclude_skips_matching_files_and_directories() {
+    let dir = fixture("exclude");
+    fs::create_dir_all(dir.join("gen/deep")).unwrap();
+    fs::copy(dir.join("a.py"), dir.join("gen/deep/b.py")).unwrap();
+    fs::copy(dir.join("a.py"), dir.join("c_pb2.py")).unwrap();
+    let (code, stdout, stderr) = clon(&dir, &[".", "--exclude", "gen", "--exclude", "*_pb2.py"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(locations(&stdout), [SMALL_PAIR, BIG_PAIR]);
+    assert!(stderr.contains("in 1 files"), "{stderr}");
+}
+
+#[test]
+fn invalid_exclude_pattern_is_a_usage_error() {
+    let dir = fixture("exclude_invalid");
+    let (code, stdout, stderr) = clon(&dir, &[".", "--exclude", "a[.py"]);
+    assert_eq!(code, Some(2));
+    assert_eq!(stdout, "");
+    assert!(stderr.contains("clon: --exclude a[.py:"), "{stderr}");
 }
 
 #[test]

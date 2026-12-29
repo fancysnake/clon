@@ -18,8 +18,9 @@ docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$work:/work" -w /wor
 
 cargo build --release --quiet
 # Status 1 means clon could not parse some files; it still reported the rest.
+# The thresholds are the original's defaults; clon's own defaults are stricter.
 status=0
-(cd "$work/corpus" && "$OLDPWD/target/release/clon" . "$@" >../clon.txt 2>../clon.log) || status=$?
+(cd "$work/corpus" && "$OLDPWD/target/release/clon" . --distance-threshold 5 --size-threshold 5 "$@" >../clon.txt 2>../clon.log) || status=$?
 if [ "$status" -gt 1 ]; then
     cat "$work/clon.log" >&2
     exit "$status"
