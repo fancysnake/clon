@@ -83,6 +83,7 @@ pub fn detect(forest: &mut Forest, sources: &Sources, thresholds: &Thresholds) -
             if end > reach.max(start)
                 && size(&a) >= thresholds.size_threshold
                 && sources.lines(&a).count().max(sources.lines(&b).count()) >= thresholds.min_lines
+                && !sources.lines(&a).overlaps(&sources.lines(&b))
             {
                 let (a, b) = if sources.lines(&b) < sources.lines(&a) {
                     (b, a)
@@ -355,6 +356,27 @@ mod tests {
             "def first(items, limit):\n{BODY}\n\ndef other(path):\n    with open(path) as handle:\n        return [line.strip() for line in handle if line]\n"
         );
         assert_eq!(clone_lines(&text), []);
+    }
+
+    #[test]
+    fn block_is_no_clone_of_a_block_nested_in_it() {
+        let text = "if flag:\n    if flag:\n        if flag:\n            work()\n";
+        let thresholds = Thresholds {
+            distance_threshold: 9,
+            hashing_depth: 1,
+            size_threshold: 1,
+            min_lines: 1,
+            ..THRESHOLDS
+        };
+        let (mut forest, mut sources) = (Forest::default(), Sources::default());
+        sources
+            .add_file(&mut forest, &LANGUAGES[0], "t.py".into(), text.to_owned())
+            .unwrap();
+        let pairs = detect(&mut forest, &sources, &thresholds);
+        for pair in &pairs {
+            let (a, b) = (sources.lines(&pair.a), sources.lines(&pair.b));
+            assert!(a.last < b.first, "{a:?} overlaps {b:?}");
+        }
     }
 
     #[test]

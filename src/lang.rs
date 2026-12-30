@@ -62,6 +62,10 @@ impl Lines {
     pub fn count(&self) -> u32 {
         self.last + 1 - self.first
     }
+
+    pub fn overlaps(&self, other: &Lines) -> bool {
+        self.file == other.file && self.first <= other.last && other.first <= self.last
+    }
 }
 
 /// Parsed input. `stmts` is flat; every statement sequence is one contiguous range of it.

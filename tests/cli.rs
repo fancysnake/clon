@@ -118,6 +118,47 @@ fn exclude_skips_matching_files_and_directories() {
 }
 
 #[test]
+fn exclude_applies_to_paths_given_on_the_command_line() {
+    let dir = fixture("exclude_named");
+    fs::write(dir.join("bad.py"), "def f(:\n").unwrap();
+    fs::create_dir_all(dir.join("gen")).unwrap();
+    fs::write(dir.join("gen/bad.py"), "def f(:\n").unwrap();
+    let args = [
+        "a.py",
+        "bad.py",
+        "gen",
+        "--exclude",
+        "bad.py",
+        "--exclude",
+        "gen",
+    ];
+    let (code, stdout, stderr) = clon(&dir, &args);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        locations(&stdout),
+        ["a.py:1-5 a.py:7-11", "a.py:13-21 a.py:23-31"]
+    );
+    let (code, stdout, stderr) = clon(&dir, &["bad.py", "--exclude", "*.py"]);
+    assert_eq!((code, stdout.as_str()), (Some(0), ""), "{stderr}");
+}
+
+#[test]
+fn repeated_threshold_option_takes_the_last_value() {
+    let dir = fixture("threshold_repeated");
+    let (code, stdout, stderr) = clon(
+        &dir,
+        &[".", "--size-threshold", "1000", "--size-threshold", "1"],
+    );
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(!stdout.is_empty());
+    let (_, stdout, _) = clon(
+        &dir,
+        &[".", "--size-threshold", "1", "--size-threshold", "1000"],
+    );
+    assert_eq!(stdout, "");
+}
+
+#[test]
 fn invalid_exclude_pattern_is_a_usage_error() {
     let dir = fixture("exclude_invalid");
     let (code, stdout, stderr) = clon(&dir, &[".", "--exclude", "a[.py"]);

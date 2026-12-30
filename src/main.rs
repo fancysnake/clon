@@ -12,7 +12,7 @@ use clap::Parser;
 
 /// Finds duplicate code by anti-unification of syntax trees.
 #[derive(Parser)]
-#[command(version)]
+#[command(version, args_override_self = true)]
 struct Args {
     /// Files or directories to scan
     #[arg(required = true)]
@@ -47,10 +47,6 @@ enum Sort {
 fn main() -> ExitCode {
     let args = Args::parse();
     let (mut forest, mut sources) = (tree::Forest::default(), lang::Sources::default());
-    let mut walk = ignore::WalkBuilder::new(&args.paths[0]);
-    for path in &args.paths[1..] {
-        walk.add(path);
-    }
     let mut failed = false;
     let mut fail = |message: String| {
         eprintln!("clon: {message}");
@@ -64,25 +60,38 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     }
-    match excludes.build() {
-        Ok(excludes) => walk.overrides(excludes),
+    let excludes = match excludes.build() {
+        Ok(excludes) => excludes,
         Err(error) => {
             eprintln!("clon: --exclude: {error}");
             return ExitCode::from(2);
         }
     };
+    // The walker filters what it finds below a path, not the paths given.
+    let roots: Vec<_> = args
+        .paths
+        .iter()
+        .filter(|path| !excludes.matched(path, path.is_dir()).is_ignore())
+        .collect();
     let mut found = Vec::new();
-    for entry in walk.build() {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(error) => {
-                fail(error.to_string());
-                continue;
+    if let Some((first, rest)) = roots.split_first() {
+        let mut walk = ignore::WalkBuilder::new(first);
+        for path in rest {
+            walk.add(path);
+        }
+        walk.overrides(excludes);
+        for entry in walk.build() {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    fail(error.to_string());
+                    continue;
+                }
+            };
+            let path = entry.into_path();
+            if let Some(spec) = lang::for_path(&path).filter(|_| path.is_file()) {
+                found.push((path, spec));
             }
-        };
-        let path = entry.into_path();
-        if let Some(spec) = lang::for_path(&path).filter(|_| path.is_file()) {
-            found.push((path, spec));
         }
     }
     // File numbers order the report, so they must follow the path, not the walk.
