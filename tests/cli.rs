@@ -140,6 +140,28 @@ fn exclude_applies_to_paths_given_on_the_command_line() {
     );
     let (code, stdout, stderr) = clon(&dir, &["bad.py", "--exclude", "*.py"]);
     assert_eq!((code, stdout.as_str()), (Some(0), ""), "{stderr}");
+    let (code, stdout, stderr) = clon(&dir, &["gen/bad.py", "--exclude", "gen"]);
+    assert_eq!((code, stdout.as_str()), (Some(0), ""), "{stderr}");
+}
+
+#[test]
+fn a_file_reached_through_overlapping_paths_is_scanned_once() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("overlap");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("sub")).unwrap();
+    fs::write(dir.join("sub/m.py"), BIG.replace("NAME", "one")).unwrap();
+    for args in [
+        &[".", "sub"][..],
+        &["sub/m.py", "sub/m.py"][..],
+        &["sub/m.py", "./sub"][..],
+    ] {
+        let (code, stdout, stderr) = clon(&dir, args);
+        assert_eq!((code, stdout.as_str()), (Some(0), ""), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains("0 clone pairs in 1 files"),
+            "{args:?}: {stderr}"
+        );
+    }
 }
 
 #[test]

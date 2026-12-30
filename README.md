@@ -39,7 +39,8 @@ comments and layout. `size` counts the leaves of the pattern the fragments share
 differ counts as one leaf.
 
 Inside a Git repository, Clon skips what `.gitignore` excludes. Elsewhere it reads no
-`.gitignore` file.
+`.gitignore` file. A file you name on the command line is scanned even if `.gitignore`
+excludes it, and a parse error in it fails the run.
 
 To leave files out, give `--exclude` a pattern in `.gitignore` syntax. Repeat the
 option for more patterns. A pattern also applies to the files and directories named on

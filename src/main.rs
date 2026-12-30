@@ -71,7 +71,14 @@ fn main() -> ExitCode {
     let roots: Vec<_> = args
         .paths
         .iter()
-        .filter(|path| !excludes.matched(path, path.is_dir()).is_ignore())
+        .filter(|path| {
+            let inside_excluded_dir = path
+                .ancestors()
+                .skip(1)
+                .filter(|dir| !dir.as_os_str().is_empty())
+                .any(|dir| excludes.matched(dir, true).is_ignore());
+            !inside_excluded_dir && !excludes.matched(path, path.is_dir()).is_ignore()
+        })
         .collect();
     let mut found = Vec::new();
     if let Some((first, rest)) = roots.split_first() {
@@ -96,6 +103,9 @@ fn main() -> ExitCode {
     }
     // File numbers order the report, so they must follow the path, not the walk.
     found.sort_by(|a, b| a.0.cmp(&b.0));
+    // Overlapping paths reach one file twice; it must not pair with itself.
+    let mut seen = std::collections::HashSet::new();
+    found.retain(|(path, _)| seen.insert(path.canonicalize().unwrap_or_else(|_| path.clone())));
     for (path, spec) in found {
         let parsed = std::fs::read_to_string(&path)
             .map_err(|e| e.to_string())
